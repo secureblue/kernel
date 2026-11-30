@@ -2,23 +2,28 @@
 #
 # SPDX-License-Identifier: MIT
 
+diff --git a/kernel.spec b/kernel.spec
+index 9c0ef4637..8fbcc4d74 100644
 --- a/kernel.spec
 +++ b/kernel.spec
-@@ -1216,6 +1216,8 @@
+@@ -1180,6 +1180,9 @@ Source4002: gating.yaml
  Patch1: patch-%{patchversion}-redhat.patch
  %endif
- 
-+Patch999998: correct-spectre-flag-behavior.patch
+
++Patch80001: secureblue-openpax.patch
++Patch999998: secureblue-correct-spectre-flag-behavior.patch
 +
  # empty final patch to facilitate testing of kernel patches
  Patch999999: linux-kernel-test.patch
- 
-@@ -2192,6 +2194,8 @@
+
+@@ -2106,6 +2109,10 @@ cp -a %{SOURCE1} .
  ApplyOptionalPatch patch-%{patchversion}-redhat.patch
  %endif
- 
-+ApplyPatch correct-spectre-flag-behavior.patch
+
++for patch_file in "${RPM_SOURCE_DIR}"/secureblue-*.patch; do
++  ApplyPatch "${patch_file##*/}"
++done
 +
  ApplyOptionalPatch linux-kernel-test.patch
- 
+
  %{log_msg "End of patch applications"}
