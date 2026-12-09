@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright 2026 The Secureblue Authors
 #
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 
 Adds a sysctl: kernel.userns_restricted
 
