@@ -1,0 +1,359 @@
+# SPDX-FileCopyrightText: Copyright 2026 The Secureblue Authors
+#
+# SPDX-License-Identifier: GPL-2.0-only
+
+Adds a sysctl: kernel.userns_restricted
+
+The default is 0, which results in stock kernel behavior. When set
+to 1, a user namespace is treated as restricted when it or any
+user namespace in its parent tree was created by a non-root user.
+
+Restricted user namespaces have the following applied:
+
+  - CAP_NET_ADMIN and CAP_NET_RAW are forbidden, with an exception
+    carved out for permitting CAP_NET_ADMIN to change IFF_UP on
+    and add/remove IPv4/IPv6 addresses of the loopback interface.
+  - Mounting and reconfiguring of any filesystem outside of the
+    following is forbidden: tmpfs, proc, devpts, mqueue, overlay
+  - Filesystem module loading is forbidden.
+
+---
+diff --git a/fs/filesystems.c b/fs/filesystems.c
+index 3083d904df9bc6..03683d3545866d 100644
+--- a/fs/filesystems.c
++++ b/fs/filesystems.c
+@@ -18,6 +18,7 @@
+ #include <linux/uaccess.h>
+ #include <linux/fs_parser.h>
+ #include <linux/rculist.h>
++#include <linux/user_namespace.h>
+ 
+ /*
+  * Read-mostly filesystem drivers list.
+@@ -397,6 +398,10 @@ struct file_system_type *get_fs_type(const char *name)
+ 	int len = dot ? dot - name : strlen(name);
+ 
+ 	fs = __get_fs_type(name, len);
++	// Don't load the module if the fs isn't already loaded and the userns is restricted
++	if (!fs && userns_restricted(current_user_ns()))
++		return NULL;
++
+ 	if (!fs && (request_module("fs-%.*s", len, name) == 0)) {
+ 		fs = __get_fs_type(name, len);
+ 		if (!fs)
+diff --git a/fs/fs_context.c b/fs/fs_context.c
+index a50584df97bea7..aac0b1a8d0853c 100644
+--- a/fs/fs_context.c
++++ b/fs/fs_context.c
+@@ -242,6 +242,20 @@ int generic_parse_monolithic(struct fs_context *fc, void *data)
+ }
+ EXPORT_SYMBOL(generic_parse_monolithic);
+ 
++// Only permit a restricted user namespace to mount a narrow set of fs types
++static bool userns_may_mount(const struct user_namespace *ns, const struct file_system_type *fs_type)
++{
++	if (!userns_restricted(ns))
++		return true;
++
++	// The first 4 are used by bwrap and systemd, the last one by podman
++	static const char * const allowed_fs_for_userns[] = {
++		"tmpfs", "proc", "devpts", "mqueue", "overlay",
++	};
++
++	return match_string(allowed_fs_for_userns, ARRAY_SIZE(allowed_fs_for_userns), fs_type->name) >= 0;
++}
++
+ /**
+  * alloc_fs_context - Create a filesystem context.
+  * @fs_type: The filesystem type.
+@@ -264,6 +278,16 @@ static struct fs_context *alloc_fs_context(struct file_system_type *fs_type,
+ 	struct fs_context *fc;
+ 	int ret = -ENOMEM;
+ 
++	/*
++	 * The mount is a kernel mount if the SB_KERNMOUNT flag is set (a kern_mount call)
++	 * or FS_CONTEXT_FOR_SUBMOUNT is the purpose of the mount (a kernel initiated submount). If it's not
++	 * a kernel mount, then return EPERM if the fs isn't permitted for unprivileged
++	 * userns and the ns is restricted.
++	 */
++	bool is_kernel_mount = (sb_flags & SB_KERNMOUNT) || purpose == FS_CONTEXT_FOR_SUBMOUNT;
++	if (!is_kernel_mount && !userns_may_mount(current_user_ns(), fs_type))
++		return ERR_PTR(-EPERM);
++
+ 	fc = kzalloc_obj(struct fs_context, GFP_KERNEL_ACCOUNT);
+ 	if (!fc)
+ 		return ERR_PTR(-ENOMEM);
+diff --git a/include/linux/security.h b/include/linux/security.h
+index 153e9043058f88..a53e39de275993 100644
+--- a/include/linux/security.h
++++ b/include/linux/security.h
+@@ -74,6 +74,8 @@ struct lsm_ctx;
+ #define CAP_OPT_NOAUDIT BIT(1)
+ /* If capable is being called by a setid function */
+ #define CAP_OPT_INSETID BIT(2)
++/* If capable is being called for a userns-restriction-exempt operation */
++#define CAP_OPT_USERNS_EXEMPT_OPERATION BIT(3)
+ 
+ /* LSM Agnostic defines for security_sb_set_mnt_opts() flags */
+ #define SECURITY_LSM_NATIVE_LABELS	1
+diff --git a/include/linux/user_namespace.h b/include/linux/user_namespace.h
+index e38d9e60569f00..0b2058ffbfc822 100644
+--- a/include/linux/user_namespace.h
++++ b/include/linux/user_namespace.h
+@@ -207,6 +207,7 @@ extern bool in_userns(const struct user_namespace *ancestor,
+ 		       const struct user_namespace *child);
+ extern bool current_in_userns(const struct user_namespace *target_ns);
+ struct ns_common *ns_get_owner(struct ns_common *ns);
++bool userns_restricted(const struct user_namespace *ns);
+ #else
+ 
+ static inline struct user_namespace *get_user_ns(struct user_namespace *ns)
+@@ -251,6 +252,11 @@ static inline struct ns_common *ns_get_owner(struct ns_common *ns)
+ {
+ 	return ERR_PTR(-EPERM);
+ }
++
++static inline bool userns_restricted(const struct user_namespace *ns)
++{
++	return false;
++}
+ #endif
+ 
+ #endif /* _LINUX_USER_H */
+diff --git a/kernel/user_namespace.c b/kernel/user_namespace.c
+index 0bed462e9b2a24..59a93e5d4c0b1a 100644
+--- a/kernel/user_namespace.c
++++ b/kernel/user_namespace.c
+@@ -22,6 +22,7 @@
+ #include <linux/bsearch.h>
+ #include <linux/sort.h>
+ #include <linux/nstree.h>
++#include <linux/sysctl.h>
+ 
+ static struct kmem_cache *user_ns_cachep __ro_after_init;
+ static DEFINE_MUTEX(userns_state_mutex);
+@@ -1406,10 +1407,49 @@ const struct proc_ns_operations userns_operations = {
+ 	.get_parent	= ns_get_owner,
+ };
+ 
++static __read_mostly int sysctl_userns_restricted;
++
++bool userns_restricted(const struct user_namespace *ns)
++{
++	// If the sysctl is 0 then our userns restriction doesn't apply
++	if (!READ_ONCE(sysctl_userns_restricted))
++		return false;
++
++	/* If at any point in the namespace tree between ns
++	 * and the initial user namespace the owner is non-root, then our
++	 * userns restriction applies.
++	 */
++	while (ns != &init_user_ns) {
++		if (!uid_eq(ns->owner, GLOBAL_ROOT_UID))
++			return true;
++
++		ns = ns->parent;
++	}
++
++	/*
++	 * Here, all namespaces in the parent chain are root-owned, so our userns
++	 * restriction doesn't apply (we only care about unprivileged userns).
++	 */
++	return false;
++}
++
++static const struct ctl_table userns_restricted_sysctls[] = {
++	{
++		.procname	    = "userns_restricted",
++		.data		    = &sysctl_userns_restricted,
++		.maxlen		    = sizeof(sysctl_userns_restricted),
++		.mode		    = 0644,
++		.proc_handler	= proc_dointvec_minmax, // keep values between extra1 and extra2
++		.extra1		    = SYSCTL_ZERO,
++		.extra2		    = SYSCTL_ONE,
++	},
++};
++
+ static __init int user_namespaces_init(void)
+ {
+ 	user_ns_cachep = KMEM_CACHE(user_namespace, SLAB_PANIC | SLAB_ACCOUNT);
+ 	ns_tree_add(&init_user_ns);
++	register_sysctl_init("kernel", userns_restricted_sysctls);
+ 	return 0;
+ }
+ subsys_initcall(user_namespaces_init);
+diff --git a/net/core/rtnetlink.c b/net/core/rtnetlink.c
+index be9d1625bac310..bebb083be7f2f8 100644
+--- a/net/core/rtnetlink.c
++++ b/net/core/rtnetlink.c
+@@ -39,6 +39,8 @@
+ #include <linux/bpf.h>
+ 
+ #include <linux/uaccess.h>
++#include <linux/cred.h>
++#include <linux/user_namespace.h>
+ 
+ #include <linux/inet.h>
+ #include <linux/netdevice.h>
+@@ -2720,6 +2722,83 @@ static struct net *rtnl_link_get_net_by_nlattr(struct net *src_net,
+ 	return net;
+ }
+ 
++/*
++ * There are necessary exceptions to the CAP_NET_ADMIN prohibition
++ * for restricted userns, needed for setting up loopback interfaces for network namespaces
++ * created by e.g. bwrap and systemd. This function returns whether the
++ * request in @skb is required for those operations.
++ */
++static bool rtnl_userns_exempt(const struct sk_buff *skb, const struct user_namespace *ns)
++{
++	const struct nlmsghdr *netlink_header = nlmsg_hdr(skb);
++	int request_type = netlink_header->nlmsg_type;
++	bool is_address_request = request_type == RTM_NEWADDR || request_type == RTM_DELADDR;
++	bool is_link_request = request_type == RTM_NEWLINK || request_type == RTM_SETLINK;
++
++	/* A user namespace that is not restricted needs no exemption. */
++	if (!userns_restricted(ns))
++		return false;
++
++	/*
++	 * An operation is exempt if it's an address request creating/deleting an
++	 * IPv4/IPv6 address for the loopback interface.
++	 */
++	if (is_address_request) {
++		const struct ifaddrmsg *address_header =
++			nlmsg_payload(netlink_header, sizeof(*address_header));
++
++		return address_header &&
++			(address_header->ifa_family == AF_INET ||
++			address_header->ifa_family == AF_INET6) &&
++			address_header->ifa_index == LOOPBACK_IFINDEX;
++	}
++
++	/* 
++	 * An operation is exempt if it's a new link or set link request carrying only the header,
++	 * such that it is limited to making changes to interface flags, and it exclusively
++	 * changes IFF_UP on the loopback interface.
++	 */
++	if (is_link_request) {
++		const struct ifinfomsg *link_header = nlmsg_data(netlink_header);
++		bool link_header_only = nlmsg_attrlen(netlink_header, sizeof(*link_header)) == 0;
++
++		return link_header_only &&
++			link_header->ifi_family == AF_UNSPEC &&
++			link_header->ifi_change == IFF_UP &&
++			link_header->ifi_index == LOOPBACK_IFINDEX;
++	}
++
++	// All other requests are covered by our userns restrictions
++	return false;
++}
++
++// A wrapper around netlink_ns_capable that handles userns exemptions
++static bool rtnl_ns_capable(const struct sk_buff *skb, struct user_namespace *ns, int cap)
++{
++	/*
++	 * If a request is exempt from userns restrictions, make a capability check while
++	 * passing CAP_OPT_USERNS_EXEMPT_OPERATION so the exemption is applied.
++	 */
++	if (rtnl_userns_exempt(skb, ns)) {
++		const struct netlink_skb_parms *netlink_parms = &NETLINK_CB(skb);
++		bool request_specifies_destination = netlink_parms->flags & NETLINK_SKB_DST;
++		const struct file *opener_file = netlink_parms->sk->sk_socket->file;
++		const struct cred *sender_cred = current_cred();
++
++		/* Uses the same logic as stock: if the request specifies the destination,
++		 * check only the cred of the sender. Otherwise, check the creds of both the
++		 * sender and the opener.
++		 * https://github.com/torvalds/linux/blob/master/net/netlink/af_netlink.c#L848
++		 */
++		return (request_specifies_destination ||
++			security_capable(opener_file->f_cred, ns, cap, CAP_OPT_USERNS_EXEMPT_OPERATION) == 0) &&
++			security_capable(sender_cred, ns, cap, CAP_OPT_USERNS_EXEMPT_OPERATION) == 0;
++	}
++
++	// Use the stock kernel handler for everything other than exempt requests
++	return netlink_ns_capable(skb, ns, cap);
++}
++
+ static struct net *rtnl_link_get_net_capable(const struct sk_buff *skb,
+ 					     struct net *src_net,
+ 					     struct nlattr *tb[], int cap)
+@@ -2730,7 +2809,7 @@ static struct net *rtnl_link_get_net_capable(const struct sk_buff *skb,
+ 	if (IS_ERR(net))
+ 		return net;
+ 
+-	if (!netlink_ns_capable(skb, net->user_ns, cap)) {
++	if (!rtnl_ns_capable(skb, net->user_ns, cap)) {
+ 		put_net(net);
+ 		return ERR_PTR(-EPERM);
+ 	}
+@@ -7061,7 +7140,7 @@ static int rtnetlink_rcv_msg(struct sk_buff *skb, struct nlmsghdr *nlh,
+ 	family = ((struct rtgenmsg *)nlmsg_data(nlh))->rtgen_family;
+ 	kind = rtnl_msgtype_kind(type);
+ 
+-	if (kind != RTNL_KIND_GET && !netlink_net_capable(skb, CAP_NET_ADMIN))
++	if (kind != RTNL_KIND_GET && !rtnl_ns_capable(skb, net->user_ns, CAP_NET_ADMIN))
+ 		return -EPERM;
+ 
+ 	rcu_read_lock();
+diff --git a/security/commoncap.c b/security/commoncap.c
+index 3399535808fec7..25e7e57b76a15b 100644
+--- a/security/commoncap.c
++++ b/security/commoncap.c
+@@ -105,6 +105,46 @@ static inline int cap_capable_helper(const struct cred *cred,
+ 	/* We never get here */
+ }
+ 
++/*
++ * Other caps are needed for secureblue use cases (bwrap, trivalent, etc.)
++ */
++static const kernel_cap_t userns_restricted_caps = {
++	BIT_ULL(CAP_NET_ADMIN) | BIT_ULL(CAP_NET_RAW)
++};
++
++// If @target_ns is restricted, then reject @cap if present in userns_restricted_caps
++static bool cap_userns_restricted(const struct cred *cred, struct user_namespace *target_ns, int cap, unsigned int opts)
++{
++	/*
++	 * Our userns restrictions don't apply to a capability
++	 * that is not in userns_restricted_caps
++	 */
++	if (!cap_raised(userns_restricted_caps, cap))
++		return false;
++
++	/* Our userns restrictions don't apply if this check is called
++	 * with CAP_OPT_USERNS_EXEMPT_OPERATION
++	 */
++	if (opts & CAP_OPT_USERNS_EXEMPT_OPERATION)
++		return false;
++
++	bool is_init_user_ns = cred->user_ns == &init_user_ns;
++	bool is_cap_raised = cap_raised(cred->cap_effective, cap);
++
++	/*
++	 * Our userns restrictions don't apply to caps held in the initial userns.
++	 * Those are caps raised on the process itself, rather than granted over a
++	 * userns its user created.
++	 */
++	if (is_init_user_ns && is_cap_raised)
++		return false;
++
++	/*
++	 * If none of the exceptions apply, then userns_restricted() applies
++	 */
++	return userns_restricted(target_ns);
++}
++
+ /**
+  * cap_capable - Determine whether a task has a particular effective capability
+  * @cred: The credentials to use
+@@ -126,6 +166,8 @@ int cap_capable(const struct cred *cred, struct user_namespace *target_ns,
+ {
+ 	const struct user_namespace *cred_ns = cred->user_ns;
+ 	int ret = cap_capable_helper(cred, target_ns, cred_ns, cap);
++	if (cap_userns_restricted(cred, target_ns, cap, opts))
++		ret = -EPERM;
+ 
+ 	trace_cap_capable(cred, target_ns, cred_ns, cap, ret);
+ 	return ret;
