@@ -11,7 +11,7 @@ user namespace in its parent tree was created by a non-root user.
 Restricted user namespaces have the following applied:
 
   - CAP_NET_ADMIN and CAP_NET_RAW are forbidden, with an exception
-    carved out for permitting CAP_NET_ADMIN to change flags on
+    carved out for permitting CAP_NET_ADMIN to change IFF_UP on
     and add/remove IPv4/IPv6 addresses of the loopback interface.
   - Mounting and reconfiguring of any filesystem outside of the
     following is forbidden: tmpfs, proc, devpts, mqueue, overlay
