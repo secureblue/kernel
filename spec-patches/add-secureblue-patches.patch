@@ -6,17 +6,18 @@ diff --git a/kernel.spec b/kernel.spec
 index 9c0ef4637..8fbcc4d74 100644
 --- a/kernel.spec
 +++ b/kernel.spec
-@@ -1180,6 +1180,9 @@ Source4002: gating.yaml
+@@ -1180,6 +1180,10 @@ Source4002: gating.yaml
  Patch1: patch-%{patchversion}-redhat.patch
  %endif
 
 +Patch80001: secureblue-openpax.patch
++Patch80002: secureblue-sysctl-modes.patch
 +Patch999998: secureblue-correct-spectre-flag-behavior.patch
 +
  # empty final patch to facilitate testing of kernel patches
  Patch999999: linux-kernel-test.patch
 
-@@ -2106,6 +2109,10 @@ cp -a %{SOURCE1} .
+@@ -2106,6 +2110,10 @@ cp -a %{SOURCE1} .
  ApplyOptionalPatch patch-%{patchversion}-redhat.patch
  %endif
 
