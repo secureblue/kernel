@@ -25,9 +25,18 @@ index 4bf26b0f1..fa8c8e2c7 100644
  				.extra1         = (void *)&mmap_rnd_compat_bits_min,
  				.extra2         = (void *)&mmap_rnd_compat_bits_max,
 diff --git a/net/core/sysctl_net_core.c b/net/core/sysctl_net_core.c
-index eb35da355..4fc1c4e06 100644
+index eb35da355..ffe8cf71b 100644
 --- a/net/core/sysctl_net_core.c
 +++ b/net/core/sysctl_net_core.c
+@@ -409,7 +409,7 @@ static int
+ proc_dointvec_minmax_bpf_restricted(const struct ctl_table *table, int write,
+ 				    void *buffer, size_t *lenp, loff_t *ppos)
+ {
+-	if (!capable(CAP_SYS_ADMIN))
++	if (write && !capable(CAP_SYS_ADMIN))
+ 		return -EPERM;
+ 
+ 	return proc_dointvec_minmax(table, write, buffer, lenp, ppos);
 @@ -501,7 +501,7 @@ static struct ctl_table net_core_table[] = {
  		.procname	= "bpf_jit_harden",
  		.data		= &bpf_jit_harden,
@@ -37,3 +46,12 @@ index eb35da355..4fc1c4e06 100644
  		.proc_handler	= proc_dointvec_minmax_bpf_restricted,
  		.extra1		= SYSCTL_ZERO,
  		.extra2		= SYSCTL_TWO,
+@@ -510,7 +510,7 @@ static struct ctl_table net_core_table[] = {
+ 		.procname	= "bpf_jit_kallsyms",
+ 		.data		= &bpf_jit_kallsyms,
+ 		.maxlen		= sizeof(int),
+-		.mode		= 0600,
++		.mode		= 0644,
+ 		.proc_handler	= proc_dointvec_minmax_bpf_restricted,
+ 		.extra1		= SYSCTL_ZERO,
+ 		.extra2		= SYSCTL_ONE,
