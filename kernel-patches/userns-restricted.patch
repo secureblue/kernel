@@ -19,7 +19,7 @@ Restricted user namespaces have the following applied:
 
 ---
 diff --git a/fs/filesystems.c b/fs/filesystems.c
-index 3083d904df9bc6..5a3712ce5a6c4b 100644
+index 3083d904df9bc6..c5b6c97b8dc742 100644
 --- a/fs/filesystems.c
 +++ b/fs/filesystems.c
 @@ -18,6 +18,7 @@
@@ -30,13 +30,14 @@ index 3083d904df9bc6..5a3712ce5a6c4b 100644
  
  /*
   * Read-mostly filesystem drivers list.
-@@ -397,6 +398,12 @@ struct file_system_type *get_fs_type(const char *name)
+@@ -397,6 +398,13 @@ struct file_system_type *get_fs_type(const char *name)
  	int len = dot ? dot - name : strlen(name);
  
  	fs = __get_fs_type(name, len);
 +	// Don't load the module if the fs isn't already loaded and the userns is restricted
 +	if (!fs && userns_restricted(current_user_ns())) {
-+		pr_warn_once("userns_restricted: not loading fs modules for restricted userns\n");
++		pr_warn_once("userns_restricted: not loading fs module '%*pE' for restricted userns\n",
++			len, name);
 +		return NULL;
 +	}
 +
