@@ -249,6 +249,7 @@ jobs:
       - name: Run selftests
         run: |
           limactl start -y --name=default template:fedora-45
+          lima sudo dnf upgrade -y
           lima sudo dnf install -y kernel-*.x86_64.rpm \
             bc conntrack-tools dropwatch ethtool iperf3 iptables-utils ipvsadm lldpad ndisc6 \
             net-tools netperf netsniff-ng packetdrill smcroute socat tcpdump teamd traceroute \
