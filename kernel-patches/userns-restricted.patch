@@ -45,7 +45,7 @@ index 3083d904df9bc6..c5b6c97b8dc742 100644
  		fs = __get_fs_type(name, len);
  		if (!fs)
 diff --git a/fs/fs_context.c b/fs/fs_context.c
-index a50584df97bea7..68090d8a278d4c 100644
+index a50584df97bea7..f9d39580aa27d6 100644
 --- a/fs/fs_context.c
 +++ b/fs/fs_context.c
 @@ -242,6 +242,20 @@ int generic_parse_monolithic(struct fs_context *fc, void *data)
@@ -69,7 +69,7 @@ index a50584df97bea7..68090d8a278d4c 100644
  /**
   * alloc_fs_context - Create a filesystem context.
   * @fs_type: The filesystem type.
-@@ -264,6 +278,16 @@ static struct fs_context *alloc_fs_context(struct file_system_type *fs_type,
+@@ -264,6 +278,19 @@ static struct fs_context *alloc_fs_context(struct file_system_type *fs_type,
  	struct fs_context *fc;
  	int ret = -ENOMEM;
  
@@ -80,8 +80,11 @@ index a50584df97bea7..68090d8a278d4c 100644
 +	 * userns and the ns is restricted.
 +	 */
 +	bool is_kernel_mount = (sb_flags & SB_KERNMOUNT) || purpose == FS_CONTEXT_FOR_SUBMOUNT;
-+	if (!is_kernel_mount && !userns_may_mount(current_user_ns(), fs_type))
++	if (!is_kernel_mount && !userns_may_mount(current_user_ns(), fs_type)) {
++		pr_warn_once("userns_restricted: not mounting fs '%s' for restricted userns\n",
++			fs_type->name);
 +		return ERR_PTR(-EPERM);
++	}
 +
  	fc = kzalloc_obj(struct fs_context, GFP_KERNEL_ACCOUNT);
  	if (!fc)
@@ -309,7 +312,7 @@ index be9d1625bac310..e1838a226e89e4 100644
  
  	rcu_read_lock();
 diff --git a/security/commoncap.c b/security/commoncap.c
-index 3399535808fec7..656d17718a2e12 100644
+index 3399535808fec7..2bd507b0ac93d8 100644
 --- a/security/commoncap.c
 +++ b/security/commoncap.c
 @@ -105,12 +105,52 @@ static inline int cap_capable_helper(const struct cred *cred,
@@ -366,12 +369,16 @@ index 3399535808fec7..656d17718a2e12 100644
   *
   * Determine whether the nominated task has the specified capability amongst
   * its effective set, returning 0 if it does, -ve if it does not.
-@@ -126,6 +166,8 @@ int cap_capable(const struct cred *cred, struct user_namespace *target_ns,
+@@ -126,6 +166,12 @@ int cap_capable(const struct cred *cred, struct user_namespace *target_ns,
  {
  	const struct user_namespace *cred_ns = cred->user_ns;
  	int ret = cap_capable_helper(cred, target_ns, cred_ns, cap);
-+	if (!ret && cap_userns_restricted(cred, target_ns, cap, opts))
++	if (!ret && cap_userns_restricted(cred, target_ns, cap, opts)) {
++		if (!(opts & CAP_OPT_NOAUDIT))
++			pr_warn_ratelimited("userns_restricted: not granting cap %d for restricted userns\n",
++				cap);
 +		ret = -EPERM;
++	}
  
  	trace_cap_capable(cred, target_ns, cred_ns, cap, ret);
  	return ret;
