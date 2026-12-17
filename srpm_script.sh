@@ -130,6 +130,24 @@ configs_to_disable=(
   # Don't autoload line disciplines, already set by our sysctl
   CONFIG_LDISC_AUTOLOAD
 
+  # In-kernel symmetric encryption handling for TLS protocol
+  # https://www.kernelconfig.io/CONFIG_TLS
+  CONFIG_TLS
+  CONFIG_TLS_DEVICE
+  CONFIG_NVME_TARGET_TCP_TLS
+  CONFIG_NVME_TCP_TLS
+
+  # Transparent Inter Process Communication (TIPC) protocol
+  # https://www.kernelconfig.io/CONFIG_TIPC
+  CONFIG_TIPC
+  CONFIG_TIPC_CRYPTO
+  CONFIG_TIPC_DIAG
+  CONFIG_TIPC_MEDIA_UDP
+
+  # Stream Control Transmission Protocol (SCTP)
+  # https://www.kernelconfig.io/CONFIG_IP_SCTP
+  CONFIG_IP_SCTP
+
   ############################################################
   ####### Features for mobile carriers / datacenters #########
   ############################################################
