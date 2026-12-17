@@ -16,4 +16,5 @@ list-selects symbol:
         git -C $kconftree_dir sparse-checkout set --no-cone 'Kconfig*'
     fi
     symbol={{trim_start_match(symbol, "CONFIG_")}}
-    grep -rw -B5 "select $symbol" $kconftree_dir | grep -w config
+    grep -rwI -e config -e menuconfig -e "select $symbol" $kconftree_dir | grep -B1 -w "select $symbol" || echo "nothing selects CONFIG_$symbol"
+
