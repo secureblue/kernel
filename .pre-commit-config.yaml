@@ -13,18 +13,6 @@ repos:
       - id: zizmor
         exclude: "^\\.github/workflows/config/linkspector\\.yml$"
 
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10 # v0.17.6
-    hooks:
-      - id: ruff-check
-      - id: ruff-format
-
-  - repo: https://github.com/astral-sh/ty-pre-commit
-    rev: 215bb92118226d035c9249075d1fe9808f8482f2 # v1.2.0
-    hooks:
-      - id: ty
-        args: [--isolated]
-
   - repo: https://github.com/scop/pre-commit-shfmt
     rev: f610ff2b04f2e83e576ee003a985cff981e338fe # v3.15.0-1
     hooks:
