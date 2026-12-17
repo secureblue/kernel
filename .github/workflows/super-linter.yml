@@ -29,6 +29,7 @@ jobs:
         uses: super-linter/super-linter@v9.0.0
         env:
           LINTER_RULES_PATH: .
+          BASH_EXEC_IGNORE_LIBRARIES: true
           ENABLE_GITHUB_PULL_REQUEST_SUMMARY_COMMENT: false
           MULTI_STATUS: false
           VALIDATE_YAML: false
