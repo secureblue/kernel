@@ -123,7 +123,6 @@ jobs:
           compression-level: 0
           retention-days: 30
 
-
   buildrpm:
     name: Build RPM
     timeout-minutes: 300
@@ -173,7 +172,7 @@ jobs:
             openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=secureblue test key/" -keyout key.pem -out cert.pem
             openssl pkcs12 -export -name secureblue -inkey key.pem -in cert.pem -passout pass: -out secureboot.p12
           else
-             printenv SECUREBOOT_P12 | base64 -d > secureboot.p12
+            printenv SECUREBOOT_P12 | base64 -d > secureboot.p12
           fi
           pk12util -d /etc/pki/pesign -i secureboot.p12 -W ""
           shred -u secureboot.p12
@@ -270,7 +269,7 @@ jobs:
     if: github.event_name != 'pull_request'
     container:
       image: "fedora:45@sha256:aacbc26b38361ba0cb3d10f268da40b61b36aed6ed6fe5831a35871636bedb06"
-    needs: [ buildrpm, setup ]
+    needs: [buildrpm, setup]
     concurrency:
       group: kernel-publish
       cancel-in-progress: false
@@ -392,7 +391,7 @@ jobs:
 
   release:
     name: Release
-    needs: [ setup, provenance ]
+    needs: [setup, provenance]
     runs-on: ubuntu-26.04
     permissions:
       contents: write # required to push new releases
@@ -410,7 +409,6 @@ jobs:
         run: |
           TAG="${CURRENT_UPSTREAM_VERSION_PLUS_RELEASE}.secureblue.${SECUREBLUE_BUILDID_VERSION}"
           gh release create "${TAG}" provenance.intoto.json --target "${GITHUB_SHA}" --generate-notes --repo "${GITHUB_REPOSITORY}"
-
 
   notify-failure:
     name: Notify Discord webhook of failure

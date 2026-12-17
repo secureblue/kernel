@@ -14,3 +14,6 @@ insert_final_newline = true
 
 [*.{sh,md}]
 indent_size = 2
+
+[*.{yml,yaml}]
+indent_size = 2

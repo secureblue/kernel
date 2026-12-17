@@ -31,7 +31,7 @@ jobs:
           LINTER_RULES_PATH: .
           ENABLE_GITHUB_PULL_REQUEST_SUMMARY_COMMENT: false
           MULTI_STATUS: false
-          VALIDATE_YAML: false 
+          VALIDATE_YAML: false
           VALIDATE_PYTHON_BLACK: false
           VALIDATE_PYTHON_FLAKE8: false
           VALIDATE_PYTHON_ISORT: false
