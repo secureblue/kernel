@@ -17,4 +17,3 @@ list-selects symbol:
     fi
     symbol={{trim_start_match(symbol, "CONFIG_")}}
     grep -rw -B5 "select $symbol" $kconftree_dir | grep -w config
-
