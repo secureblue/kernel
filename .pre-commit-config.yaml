@@ -1,0 +1,59 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # v6.0.0
+    hooks:
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+        args: ["--markdown-linebreak-ext=md,patch"]
+        exclude: "\\.patch$"
+
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8 # v1.33.1
+    hooks:
+      - id: zizmor
+        exclude: "^\\.github/workflows/config/linkspector\\.yml$"
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10 # v0.17.6
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+
+  - repo: https://github.com/astral-sh/ty-pre-commit
+    rev: 215bb92118226d035c9249075d1fe9808f8482f2 # v1.2.0
+    hooks:
+      - id: ty
+        args: [--isolated]
+
+  - repo: https://github.com/scop/pre-commit-shfmt
+    rev: f610ff2b04f2e83e576ee003a985cff981e338fe # v3.15.0-1
+    hooks:
+      - id: shfmt
+
+  - repo: local
+    hooks:
+      # We use a local hook rather than the official ShellCheck pre-commit hook
+      # because the official hook runs as a container image, which won't run on
+      # secureblue in the default system configuration.
+      - id: shellcheck
+        name: ShellCheck
+        description: "Shell script linter: https://www.shellcheck.net/"
+        entry: shellcheck
+        language: system
+        types: [text]
+        types_or: [bash, bats, shell]
+
+      - id: shell-script-shebangs
+        name: check script shebangs
+        description: "Check shell script shebang lines are normalized"
+        entry: awk -f tools/check-shell-script-shebangs.awk
+        language: system
+        types: [text]
+        types_or: [bash, bats, shell]
+
+      - id: sync-runner-endpoints
+        name: Sync runner endpoints
+        description: "Sync runner allowed endpoints for step-security/harden-runner"
+        entry: tools/sync_runner_allowed_endpoints.py
+        language: system
+        files: "\\.github/workflows/.*\\.(txt|ya?ml)$"
