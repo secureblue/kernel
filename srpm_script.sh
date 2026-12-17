@@ -471,7 +471,7 @@ configs_to_disable=(
   CONFIG_KPROBES_SANITY_TEST
 
   # https://cateee.net/lkddb/web-lkddb/KGDB.html
-  # Kernel debuggger, enabled by fedora, depends on kprobe
+  # Kernel debugger, enabled by fedora, depends on kprobe
   CONFIG_KGDB_HONOUR_BLOCKLIST
   CONFIG_KGDB_LOW_LEVEL_TRAP
   CONFIG_KGDB_SERIAL_CONSOLE
