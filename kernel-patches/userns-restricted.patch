@@ -10,16 +10,17 @@ user namespace in its parent tree was created by a non-root user.
 
 Restricted user namespaces have the following applied:
 
-  - CAP_NET_ADMIN and CAP_NET_RAW are forbidden, with an exception
-    carved out for permitting CAP_NET_ADMIN to change IFF_UP on
-    and add/remove IPv4/IPv6 addresses of the loopback interface.
-  - Mounting and reconfiguring of any filesystem outside of the
-    following is forbidden: tmpfs, proc, devpts, mqueue, overlay
-  - Filesystem module loading is forbidden.
+* CAP_NET_ADMIN and CAP_NET_RAW are forbidden, with the following
+  exceptions for CAP_NET_ADMIN:
+  * Changing the IFF_UP and IFF_RUNNING flags on the loopback interface;
+  * Adding or removing IPv4/IPv6 addresses for the loopback interface.
+* Mounting and reconfiguring of any filesystem outside of the
+  following is forbidden: tmpfs, proc, devpts, mqueue, sysfs, overlay
+* Filesystem module loading is forbidden.
 
 ---
 diff --git a/fs/filesystems.c b/fs/filesystems.c
-index 3083d904df9bc6..c5b6c97b8dc742 100644
+index 3083d904df9b..c5b6c97b8dc7 100644
 --- a/fs/filesystems.c
 +++ b/fs/filesystems.c
 @@ -18,6 +18,7 @@
@@ -45,7 +46,7 @@ index 3083d904df9bc6..c5b6c97b8dc742 100644
  		fs = __get_fs_type(name, len);
  		if (!fs)
 diff --git a/fs/fs_context.c b/fs/fs_context.c
-index a50584df97bea7..f9d39580aa27d6 100644
+index a50584df97be..0a82dbe219c4 100644
 --- a/fs/fs_context.c
 +++ b/fs/fs_context.c
 @@ -242,6 +242,20 @@ int generic_parse_monolithic(struct fs_context *fc, void *data)
@@ -58,9 +59,9 @@ index a50584df97bea7..f9d39580aa27d6 100644
 +	if (!userns_restricted(ns))
 +		return true;
 +
-+	// The first 4 are used by bwrap and systemd, the last one by podman
++	// The first 4 are used by bwrap and systemd, the last two by podman
 +	static const char * const allowed_fs_for_userns[] = {
-+		"tmpfs", "proc", "devpts", "mqueue", "overlay",
++		"tmpfs", "proc", "devpts", "mqueue", "sysfs", "overlay",
 +	};
 +
 +	return match_string(allowed_fs_for_userns, ARRAY_SIZE(allowed_fs_for_userns), fs_type->name) >= 0;
@@ -81,7 +82,7 @@ index a50584df97bea7..f9d39580aa27d6 100644
 +	 */
 +	bool is_kernel_mount = (sb_flags & SB_KERNMOUNT) || purpose == FS_CONTEXT_FOR_SUBMOUNT;
 +	if (!is_kernel_mount && !userns_may_mount(current_user_ns(), fs_type)) {
-+		pr_warn_once("userns_restricted: not mounting fs '%s' for restricted userns\n",
++		pr_warn_ratelimited("userns_restricted: not mounting fs '%s' for restricted userns\n",
 +			fs_type->name);
 +		return ERR_PTR(-EPERM);
 +	}
@@ -89,8 +90,39 @@ index a50584df97bea7..f9d39580aa27d6 100644
  	fc = kzalloc_obj(struct fs_context, GFP_KERNEL_ACCOUNT);
  	if (!fc)
  		return ERR_PTR(-ENOMEM);
+diff --git a/include/linux/capability.h b/include/linux/capability.h
+index f8532d92fcad..2e59a1de1975 100644
+--- a/include/linux/capability.h
++++ b/include/linux/capability.h
+@@ -149,6 +149,7 @@ bool capable_noaudit(int cap);
+ extern bool ns_capable(struct user_namespace *ns, int cap);
+ extern bool ns_capable_noaudit(struct user_namespace *ns, int cap);
+ extern bool ns_capable_setid(struct user_namespace *ns, int cap);
++extern bool ns_capable_with_opt(struct user_namespace *ns, int cap, unsigned int opt);
+ #else
+ static inline bool has_ns_capability(struct task_struct *t,
+ 			      struct user_namespace *ns, int cap)
+@@ -184,6 +185,10 @@ static inline bool ns_capable_setid(struct user_namespace *ns, int cap)
+ {
+ 	return true;
+ }
++static inline bool ns_capable_with_opt(struct user_namespace *ns, int cap, unsigned int opt)
++{
++	return true;
++}
+ #endif /* CONFIG_MULTIUSER */
+ bool privileged_wrt_inode_uidgid(struct user_namespace *ns,
+ 				 struct mnt_idmap *idmap,
+@@ -191,6 +196,7 @@ bool privileged_wrt_inode_uidgid(struct user_namespace *ns,
+ bool capable_wrt_inode_uidgid(struct mnt_idmap *idmap,
+ 			      const struct inode *inode, int cap);
+ extern bool file_ns_capable(const struct file *file, struct user_namespace *ns, int cap);
++extern bool file_ns_capable_userns_exempt(const struct file *file, struct user_namespace *ns, int cap);
+ extern bool ptracer_capable(struct task_struct *tsk, struct user_namespace *ns);
+ static inline bool perfmon_capable(void)
+ {
 diff --git a/include/linux/security.h b/include/linux/security.h
-index 153e9043058f88..a53e39de275993 100644
+index 153e9043058f..a53e39de2759 100644
 --- a/include/linux/security.h
 +++ b/include/linux/security.h
 @@ -74,6 +74,8 @@ struct lsm_ctx;
@@ -103,7 +135,7 @@ index 153e9043058f88..a53e39de275993 100644
  /* LSM Agnostic defines for security_sb_set_mnt_opts() flags */
  #define SECURITY_LSM_NATIVE_LABELS	1
 diff --git a/include/linux/user_namespace.h b/include/linux/user_namespace.h
-index e38d9e60569f00..0b2058ffbfc822 100644
+index e38d9e60569f..0b2058ffbfc8 100644
 --- a/include/linux/user_namespace.h
 +++ b/include/linux/user_namespace.h
 @@ -207,6 +207,7 @@ extern bool in_userns(const struct user_namespace *ancestor,
@@ -126,8 +158,70 @@ index e38d9e60569f00..0b2058ffbfc822 100644
  #endif
  
  #endif /* _LINUX_USER_H */
+diff --git a/kernel/capability.c b/kernel/capability.c
+index 90e6ab62f6db..4568937d0b0a 100644
+--- a/kernel/capability.c
++++ b/kernel/capability.c
+@@ -400,6 +400,24 @@ bool ns_capable_setid(struct user_namespace *ns, int cap)
+ }
+ EXPORT_SYMBOL(ns_capable_setid);
+ 
++/**
++ * ns_capable_with_opt - Determine if the current task has a superior capability
++ * in effect. Allows options to be specified.
++ * @ns:  The usernamespace we want the capability in
++ * @cap: The capability to be tested for
++ * @opt: Options for the capability check
++ *
++ * Return true if the current task has the given superior capability currently
++ * available for use, false if not.
++ *
++ * This sets PF_SUPERPRIV on the task if the capability is available on the
++ * assumption that it's about to be used.
++ */
++bool ns_capable_with_opt(struct user_namespace *ns, int cap, unsigned int opt)
++{
++	return ns_capable_common(ns, cap, opt);
++}
++
+ /**
+  * capable - Determine if the current task has a superior capability in effect
+  * @cap: The capability to be tested for
+@@ -461,6 +479,32 @@ bool file_ns_capable(const struct file *file, struct user_namespace *ns,
+ }
+ EXPORT_SYMBOL(file_ns_capable);
+ 
++/**
++ * file_ns_capable_userns_exempt - Determine if the file's opener had a capability in
++ * effect, exempting the task from userns_restricted.
++ * @file:  The file we want to check
++ * @ns:  The usernamespace we want the capability in
++ * @cap: The capability to be tested for
++ *
++ * Return true if task that opened the file had a capability in effect
++ * when the file was opened.
++ *
++ * This does not set PF_SUPERPRIV because the caller may not
++ * actually be privileged.
++ */
++bool file_ns_capable_userns_exempt(const struct file *file, struct user_namespace *ns,
++		     int cap)
++{
++
++	if (WARN_ON_ONCE(!cap_valid(cap)))
++		return false;
++
++	if (security_capable(file->f_cred, ns, cap, CAP_OPT_USERNS_EXEMPT_OPERATION) == 0)
++		return true;
++
++	return false;
++}
++
+ /**
+  * privileged_wrt_inode_uidgid - Do capabilities in the namespace work over the inode?
+  * @ns: The user namespace in question
 diff --git a/kernel/user_namespace.c b/kernel/user_namespace.c
-index 0bed462e9b2a24..069e0f4d164d2b 100644
+index ba7da181dd76..f12010dcd9a0 100644
 --- a/kernel/user_namespace.c
 +++ b/kernel/user_namespace.c
 @@ -22,6 +22,7 @@
@@ -138,7 +232,7 @@ index 0bed462e9b2a24..069e0f4d164d2b 100644
  
  static struct kmem_cache *user_ns_cachep __ro_after_init;
  static DEFINE_MUTEX(userns_state_mutex);
-@@ -1406,10 +1407,49 @@ const struct proc_ns_operations userns_operations = {
+@@ -1418,10 +1419,49 @@ const struct proc_ns_operations userns_operations = {
  	.get_parent	= ns_get_owner,
  };
  
@@ -189,7 +283,7 @@ index 0bed462e9b2a24..069e0f4d164d2b 100644
  }
  subsys_initcall(user_namespaces_init);
 diff --git a/net/core/rtnetlink.c b/net/core/rtnetlink.c
-index be9d1625bac310..e1838a226e89e4 100644
+index 580101b5ab58..f93c7656ed44 100644
 --- a/net/core/rtnetlink.c
 +++ b/net/core/rtnetlink.c
 @@ -39,6 +39,8 @@
@@ -201,7 +295,7 @@ index be9d1625bac310..e1838a226e89e4 100644
  
  #include <linux/inet.h>
  #include <linux/netdevice.h>
-@@ -2720,6 +2722,91 @@ static struct net *rtnl_link_get_net_by_nlattr(struct net *src_net,
+@@ -2724,6 +2726,79 @@ static struct net *rtnl_link_get_net_by_nlattr(struct net *src_net,
  	return net;
  }
  
@@ -236,7 +330,7 @@ index be9d1625bac310..e1838a226e89e4 100644
 +			address_header->ifa_index == LOOPBACK_IFINDEX;
 +	}
 +
-+	/* 
++	/*
 +	 * An operation is exempt if it's a new link or set link request carrying only the header,
 +	 * such that it is limited to making changes to interface flags, and it exclusively
 +	 * changes IFF_UP on the loopback interface.
@@ -247,7 +341,7 @@ index be9d1625bac310..e1838a226e89e4 100644
 +
 +		return link_header_only &&
 +			link_header->ifi_family == AF_UNSPEC &&
-+			link_header->ifi_change == IFF_UP &&
++			(link_header->ifi_change & (IFF_UP | IFF_RUNNING)) == link_header->ifi_change &&
 +			link_header->ifi_index == LOOPBACK_IFINDEX;
 +	}
 +
@@ -263,27 +357,15 @@ index be9d1625bac310..e1838a226e89e4 100644
 +	 * passing CAP_OPT_USERNS_EXEMPT_OPERATION so the exemption is applied.
 +	 */
 +	if (rtnl_userns_exempt(skb, ns)) {
-+		const struct netlink_skb_parms *netlink_parms = &NETLINK_CB(skb);
-+		bool request_specifies_destination = netlink_parms->flags & NETLINK_SKB_DST;
-+		const struct cred *sender_cred = current_cred();
-+
 +		/* Uses the same logic as stock: if the request specifies the destination,
 +		 * check only the cred of the sender. Otherwise, check the creds of both the
 +		 * sender and the opener.
 +		 * https://github.com/torvalds/linux/blob/master/net/netlink/af_netlink.c#L848
 +		 */
-+		if (!request_specifies_destination) {
-+			const struct file *opener_file = netlink_parms->sk->sk_socket->file;
-+
-+			if (security_capable(opener_file->f_cred, ns, cap, CAP_OPT_USERNS_EXEMPT_OPERATION) != 0)
-+				return false;
-+		}
-+
-+		if (security_capable(sender_cred, ns, cap, CAP_OPT_USERNS_EXEMPT_OPERATION) != 0)
-+			return false;
-+
-+		current->flags |= PF_SUPERPRIV;
-+		return true;
++		const struct netlink_skb_parms *nsp = &NETLINK_CB(skb);
++		return ((nsp->flags & NETLINK_SKB_DST) ||
++			file_ns_capable_userns_exempt(nsp->sk->sk_socket->file, ns, cap)) &&
++			ns_capable_with_opt(ns, cap, CAP_OPT_USERNS_EXEMPT_OPERATION);
 +	}
 +
 +	// Use the stock kernel handler for everything other than exempt requests
@@ -293,7 +375,7 @@ index be9d1625bac310..e1838a226e89e4 100644
  static struct net *rtnl_link_get_net_capable(const struct sk_buff *skb,
  					     struct net *src_net,
  					     struct nlattr *tb[], int cap)
-@@ -2730,7 +2817,7 @@ static struct net *rtnl_link_get_net_capable(const struct sk_buff *skb,
+@@ -2734,7 +2809,7 @@ static struct net *rtnl_link_get_net_capable(const struct sk_buff *skb,
  	if (IS_ERR(net))
  		return net;
  
@@ -302,7 +384,7 @@ index be9d1625bac310..e1838a226e89e4 100644
  		put_net(net);
  		return ERR_PTR(-EPERM);
  	}
-@@ -7061,7 +7148,7 @@ static int rtnetlink_rcv_msg(struct sk_buff *skb, struct nlmsghdr *nlh,
+@@ -7065,7 +7140,7 @@ static int rtnetlink_rcv_msg(struct sk_buff *skb, struct nlmsghdr *nlh,
  	family = ((struct rtgenmsg *)nlmsg_data(nlh))->rtgen_family;
  	kind = rtnl_msgtype_kind(type);
  
@@ -311,8 +393,30 @@ index be9d1625bac310..e1838a226e89e4 100644
  		return -EPERM;
  
  	rcu_read_lock();
+diff --git a/net/ipv4/devinet.c b/net/ipv4/devinet.c
+index f9a361621f74..8182d142ae52 100644
+--- a/net/ipv4/devinet.c
++++ b/net/ipv4/devinet.c
+@@ -1097,8 +1097,16 @@ int devinet_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr)
+ 		break;
+ 
+ 	case SIOCSIFFLAGS:
++		/*
++		 * An operation is exempt from userns_restricted if it only sets IFF_UP and/or
++		 * IFF_RUNNING on the loopback device.
++		 */
++		unsigned int opt = (!strncmp(ifr->ifr_name, "lo", IFNAMSIZ) &&
++			(ifr->ifr_flags & (IFF_UP | IFF_RUNNING)) == ifr->ifr_flags)
++			? CAP_OPT_USERNS_EXEMPT_OPERATION : CAP_OPT_NONE;
++
+ 		ret = -EPERM;
+-		if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
++		if (!ns_capable_with_opt(net->user_ns, CAP_NET_ADMIN, opt))
+ 			goto out;
+ 		break;
+ 	case SIOCSIFADDR:	/* Set interface address (and family) */
 diff --git a/security/commoncap.c b/security/commoncap.c
-index 3399535808fec7..2bd507b0ac93d8 100644
+index 3399535808fe..2bd507b0ac93 100644
 --- a/security/commoncap.c
 +++ b/security/commoncap.c
 @@ -105,12 +105,52 @@ static inline int cap_capable_helper(const struct cred *cred,
