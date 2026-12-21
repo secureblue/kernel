@@ -13,8 +13,8 @@ index 9c0ef4637..8fbcc4d74 100644
 +Patch80001: secureblue-openpax.patch
 +Patch80002: secureblue-userns-restricted.patch
 +Patch80003: secureblue-sysctl-modes.patch
++Patch80004: secureblue-perf-events-restrict.patch
 +Patch999998: secureblue-correct-spectre-flag-behavior.patch
-+
  # empty final patch to facilitate testing of kernel patches
  Patch999999: linux-kernel-test.patch
 
