@@ -149,6 +149,10 @@ configs_to_disable=(
   # https://www.kernelconfig.io/CONFIG_IP_SCTP
   CONFIG_IP_SCTP
 
+  # Multipath TCP (MPTCP)
+  # https://www.kernelconfig.io/CONFIG_MPTCP
+  CONFIG_MPTCP
+
   ############################################################
   ####### Features for mobile carriers / datacenters #########
   ############################################################
