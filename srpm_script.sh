@@ -24,10 +24,6 @@ readonly secureblue_buildid_version
 fedpkg sources
 
 configs_to_enable=(
-  # https://www.kernelconfig.io/CONFIG_PROC_PAGE_MONITOR
-  # requires a value set since its parent gets disabled
-  CONFIG_PROC_PAGE_MONITOR
-
   # https://www.kernelconfig.io/CONFIG_INIT_ON_ALLOC_DEFAULT_ON
   # Equivalent to defaulting init_on_alloc=1, already set by Fedora and our kargs
   CONFIG_INIT_ON_ALLOC_DEFAULT_ON
@@ -74,6 +70,10 @@ configs_to_disable=(
   # requires a value since its parent gets enabled
   # Disabling it makes it opt-in via page_table_check=on
   CONFIG_PAGE_TABLE_CHECK_ENFORCED
+
+  # https://www.kernelconfig.io/CONFIG_PROC_PAGE_MONITOR
+  # requires a value set since its parent gets disabled
+  CONFIG_PROC_PAGE_MONITOR
 
   # https://www.kernelconfig.io/CONFIG_IOMMU_DEFAULT_DMA_LAZY
   # Disabling this to override Fedora's enabling of it. Needed for STRICT to take effect.
