@@ -70,7 +70,7 @@ configs_to_enable=(
 
 configs_to_disable=(
   # https://www.kernelconfig.io/CONFIG_PAGE_TABLE_CHECK_ENFORCED
-  # requires a value since its parent gets enabled. 
+  # requires a value since its parent gets enabled
   # Disabling it makes it opt-in via page_table_check=on
   CONFIG_PAGE_TABLE_CHECK_ENFORCED
 
