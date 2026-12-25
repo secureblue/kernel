@@ -59,9 +59,18 @@ configs_to_enable=(
   CONFIG_OPENPAX_EMUTRAMP
   CONFIG_OPENPAX_EMUTRAMP_DEFAULT
   CONFIG_SECURITY_PERF_EVENTS_RESTRICT
+
+  # https://www.kernelconfig.io/CONFIG_PAGE_TABLE_CHECK
+  # https://docs.kernel.org/mm/page_table_check.html
+  CONFIG_PAGE_TABLE_CHECK
 )
 
 configs_to_disable=(
+  # https://www.kernelconfig.io/CONFIG_PAGE_TABLE_CHECK_ENFORCED
+  # requires a value since its parent gets enabled
+  # Disabling it makes it opt-in via page_table_check=on
+  CONFIG_PAGE_TABLE_CHECK_ENFORCED
+
   # https://www.kernelconfig.io/CONFIG_PROC_PAGE_MONITOR
   # requires a value set since its parent gets disabled
   CONFIG_PROC_PAGE_MONITOR
