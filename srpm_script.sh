@@ -337,6 +337,7 @@ configs_to_disable=(
   # https://cateee.net/lkddb/web-lkddb/STM.html
   # https://cateee.net/lkddb/web-lkddb/INTEL_TH.html
   CONFIG_INTEL_TH
+  CONFIG_CORESIGHT
   CONFIG_CORESIGHT_STM
   CONFIG_STM
 
